@@ -1,6 +1,6 @@
-# rag-bench
+# $repo
 
 Minimal, zero-backend browser tool.
 
 ## Live Demo
-https://alexhagaman.github.io/rag-bench/
+https://${GH_USER}.github.io/${repo}/

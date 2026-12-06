@@ -1,6 +1,6 @@
-# $repo
+# rag-bench
 
-Minimal, zero-backend browser tool.
+Client-side hybrid search debugger (pure-JS BM25 + WebGPU embeddings) with chunk-overlap visualizer and Recall@K / MRR scorecard
 
 ## Live Demo
-https://${GH_USER}.github.io/${repo}/
+https://alexhagaman.github.io/rag-bench/

@@ -45,7 +45,8 @@ let chunks = [];
 let bm25Search = null;
 let chunkEmbeddings = null;
 
-const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const escapeHtml = (s) =>
+  String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 function rrfFuse(bm25Ranked, denseRanked, alpha, k = 60) {
   const scores = new Map();
@@ -84,6 +85,7 @@ async function rebuildIndex() {
 }
 
 async function rankQuery(queryText) {
+  if (!bm25Search) return [];
   const bm25 = bm25Search(queryText);
   if (!els.useDense.checked) return bm25;
 
@@ -98,36 +100,50 @@ async function rankQuery(queryText) {
 
 async function runSearch() {
   els.alphaVal.textContent = els.alpha.value;
-  const ranked = await rankQuery(els.query.value);
+  els.runBtn.disabled = true;
+  els.runBtn.textContent = "Searching…";
 
-  els.resultsView.innerHTML = ranked.slice(0, 5).map((r, i) => `
-    <div class="result-card">
-      <div class="meta"><span>#${i + 1} · ${escapeHtml(r.chunk.id)}</span><span>score: ${r.score.toFixed(4)}</span></div>
-      <div>${escapeHtml(r.chunk.text)}</div>
-    </div>
-  `).join("");
+  try {
+    const ranked = await rankQuery(els.query.value);
 
-  let hitsAt3 = 0;
-  let mrrSum = 0;
-  for (const item of EVAL_SET) {
-    const res = await rankQuery(item.query);
-    const rank = res.findIndex((r) => r.chunk.doc_id === item.relevant);
-    if (rank !== -1 && rank < 3) hitsAt3 += 1;
-    if (rank !== -1) mrrSum += 1 / (rank + 1);
+    els.resultsView.innerHTML = ranked.slice(0, 5).map((r, i) => `
+      <div class="result-card">
+        <div class="meta"><span>#${i + 1} · ${escapeHtml(r.chunk.id)}</span><span>score: ${r.score.toFixed(4)}</span></div>
+        <div>${escapeHtml(r.chunk.text)}</div>
+      </div>
+    `).join("");
+
+    let hitsAt3 = 0;
+    let mrrSum = 0;
+    for (const item of EVAL_SET) {
+      const res = await rankQuery(item.query);
+      const rank = res.findIndex((r) => r.chunk.doc_id === item.relevant);
+      if (rank !== -1 && rank < 3) hitsAt3 += 1;
+      if (rank !== -1) mrrSum += 1 / (rank + 1);
+    }
+
+    const recall3 = (hitsAt3 / EVAL_SET.length) * 100;
+    const mrr = mrrSum / EVAL_SET.length;
+    els.scorecard.innerHTML = `
+      <span>Mode: <strong>${els.useDense.checked ? "Hybrid RRF (BM25 + Dense)" : "BM25 Sparse"}</strong></span>
+      <span>Recall@3: <strong>${recall3.toFixed(0)}%</strong></span>
+      <span>MRR: <strong>${mrr.toFixed(3)}</strong></span>
+      <span>Chunks: <strong>${chunks.length}</strong></span>
+    `;
+  } catch (err) {
+    els.resultsView.innerHTML = `<div class="result-card">Search error: ${escapeHtml(err.message || err)}</div>`;
+  } finally {
+    els.runBtn.disabled = false;
+    els.runBtn.textContent = "Search";
   }
-
-  const recall3 = (hitsAt3 / EVAL_SET.length) * 100;
-  const mrr = mrrSum / EVAL_SET.length;
-  els.scorecard.innerHTML = `
-    <span>Mode: <strong>${els.useDense.checked ? "Hybrid RRF (BM25 + WebGPU)" : "BM25 Sparse"}</strong></span>
-    <span>Recall@3: <strong>${recall3.toFixed(0)}%</strong></span>
-    <span>MRR: <strong>${mrr.toFixed(3)}</strong></span>
-    <span>Chunks: <strong>${chunks.length}</strong></span>
-  `;
 }
 
 [els.strategy, els.chunkSize, els.overlap].forEach((el) => el.addEventListener("change", rebuildIndex));
-[els.useDense, els.alpha].forEach((el) => el.addEventListener("change", runSearch));
+els.useDense.addEventListener("change", runSearch);
+els.alpha.addEventListener("input", runSearch);
+els.query.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") runSearch();
+});
 els.runBtn.addEventListener("click", runSearch);
 
 rebuildIndex();

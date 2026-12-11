@@ -2,9 +2,14 @@ let extractorPromise = null;
 
 async function getExtractor() {
   if (!extractorPromise) {
-    const { pipeline } = await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.2");
-    const device = "gpu" in navigator ? "webgpu" : "wasm";
-    extractorPromise = pipeline("feature-extraction", "Xenova/all-MiniLM-L6-v2", { device });
+    extractorPromise = (async () => {
+      const { pipeline } = await import(
+        "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.2"
+      );
+      const adapter = navigator.gpu ? await navigator.gpu.requestAdapter() : null;
+      const device = adapter ? "webgpu" : "wasm";
+      return pipeline("feature-extraction", "Xenova/all-MiniLM-L6-v2", { device });
+    })();
   }
   return extractorPromise;
 }

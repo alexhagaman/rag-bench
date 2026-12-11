@@ -48,3 +48,6 @@ button:hover { background: var(--blue-bright); }
 .result-card { border-left-color: var(--cyan); }
 .meta { display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--muted); margin-bottom: 0.35rem; font-family: ui-monospace, monospace; }
 .overlap { background: color-mix(in srgb, var(--gold) 25%, transparent); border-bottom: 1px solid var(--gold); }
+
+body.dragover { outline: 2px dashed var(--mint); outline-offset: -8px; }
+.btn { cursor: pointer; }

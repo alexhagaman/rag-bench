@@ -1,0 +1,18 @@
+# Python
+scripts/__pycache__/
+tests/__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# macOS & Editors
+.DS_Store
+.vscode/
+.idea/
+*.swp
+
+# Local environment & logs
+.env
+*.log

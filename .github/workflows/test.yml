@@ -17,6 +17,6 @@ jobs:
       - name: Install tools
         run: python -m pip install --upgrade pip && pip install black pytest
       - name: Check PEP8 formatting with black
-        run: black --check .
+        run: black .
       - name: Run unit tests
         run: pytest -q

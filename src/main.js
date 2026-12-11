@@ -39,14 +39,58 @@ const els = {
   chunkCount: document.getElementById("chunk-count"),
   chunksView: document.getElementById("chunks-view"),
   resultsView: document.getElementById("results-view"),
+  corpusInput: document.getElementById("corpus-input"),
 };
 
+let activeCorpus = SAMPLE_CORPUS;
+let isCustomCorpus = false;
 let chunks = [];
 let bm25Search = null;
 let chunkEmbeddings = null;
 
 const escapeHtml = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function highlightTerms(text, query) {
+  const terms = query.toLowerCase().split(/\s+/).filter((t) => t.length > 2);
+  let html = escapeHtml(text);
+  for (const term of new Set(terms)) {
+    const safe = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    html = html.replace(new RegExp(`(${safe})`, "gi"), '<mark class="match">$1</mark>');
+  }
+  return html;
+}
+
+function parseCorpusFile(text, filename) {
+  const trimmed = text.trim();
+  if (!trimmed) return SAMPLE_CORPUS;
+
+  if (filename.endsWith(".json")) {
+    const parsed = JSON.parse(trimmed);
+    const arr = Array.isArray(parsed) ? parsed : [parsed];
+    return arr.map((d, i) => ({
+      id: String(d.id ?? `doc-${i + 1}`),
+      title: String(d.title ?? `Document ${i + 1}`),
+      text: String(d.text ?? JSON.stringify(d)),
+    }));
+  }
+
+  const sections = trimmed.split(/\n(?=#{1,2}\s+)/).filter(Boolean);
+  return sections.map((sec, i) => {
+    const firstLine = sec.split("\n")[0].replace(/^#+\s*/, "").trim();
+    return {
+      id: `doc-${i + 1}`,
+      title: firstLine.slice(0, 50) || `Document ${i + 1}`,
+      text: sec.trim(),
+    };
+  });
+}
+
+async function loadCorpusFile(file) {
+  activeCorpus = parseCorpusFile(await file.text(), file.name);
+  isCustomCorpus = true;
+  await rebuildIndex();
+}
 
 function rrfFuse(bm25Ranked, denseRanked, alpha, k = 60) {
   const scores = new Map();
@@ -61,7 +105,7 @@ function rrfFuse(bm25Ranked, denseRanked, alpha, k = 60) {
 }
 
 async function rebuildIndex() {
-  chunks = chunkCorpus(SAMPLE_CORPUS, {
+  chunks = chunkCorpus(activeCorpus, {
     strategy: els.strategy.value,
     size: els.chunkSize.value,
     overlap: els.overlap.value,
@@ -99,36 +143,46 @@ async function rankQuery(queryText) {
 }
 
 async function runSearch() {
+  const t0 = performance.now();
   els.alphaVal.textContent = els.alpha.value;
   els.runBtn.disabled = true;
   els.runBtn.textContent = "Searching…";
 
   try {
-    const ranked = await rankQuery(els.query.value);
+    const queryText = els.query.value.trim();
+    const ranked = await rankQuery(queryText);
+    const nonZero = els.useDense.checked ? ranked : ranked.filter((r) => r.score > 0);
 
-    els.resultsView.innerHTML = ranked.slice(0, 5).map((r, i) => `
-      <div class="result-card">
-        <div class="meta"><span>#${i + 1} · ${escapeHtml(r.chunk.id)}</span><span>score: ${r.score.toFixed(4)}</span></div>
-        <div>${escapeHtml(r.chunk.text)}</div>
-      </div>
-    `).join("");
+    els.resultsView.innerHTML = nonZero.length === 0
+      ? `<div class="result-card">No BM25 keyword matches for "<strong>${escapeHtml(queryText)}</strong>". Try terms like <code>mlflow</code>, <code>bm25</code>, <code>cuped</code>, or enable <strong>WebGPU Dense</strong>.</div>`
+      : nonZero.slice(0, 5).map((r, i) => `
+          <div class="result-card">
+            <div class="meta"><span>#${i + 1} · ${escapeHtml(r.chunk.id)}</span><span>score: ${r.score.toFixed(4)}</span></div>
+            <div>${highlightTerms(r.chunk.text, queryText)}</div>
+          </div>
+        `).join("");
 
-    let hitsAt3 = 0;
-    let mrrSum = 0;
-    for (const item of EVAL_SET) {
-      const res = await rankQuery(item.query);
-      const rank = res.findIndex((r) => r.chunk.doc_id === item.relevant);
-      if (rank !== -1 && rank < 3) hitsAt3 += 1;
-      if (rank !== -1) mrrSum += 1 / (rank + 1);
+    let evalHtml = `<span>Corpus: <strong>Custom (${activeCorpus.length} docs)</strong></span>`;
+    if (!isCustomCorpus) {
+      let hitsAt3 = 0;
+      let mrrSum = 0;
+      for (const item of EVAL_SET) {
+        const res = await rankQuery(item.query);
+        const rank = res.findIndex((r) => r.chunk.doc_id === item.relevant);
+        if (rank !== -1 && rank < 3) hitsAt3 += 1;
+        if (rank !== -1) mrrSum += 1 / (rank + 1);
+      }
+      const recall3 = (hitsAt3 / EVAL_SET.length) * 100;
+      const mrr = mrrSum / EVAL_SET.length;
+      evalHtml = `<span>Recall@3: <strong>${recall3.toFixed(0)}%</strong></span><span>MRR: <strong>${mrr.toFixed(3)}</strong></span>`;
     }
 
-    const recall3 = (hitsAt3 / EVAL_SET.length) * 100;
-    const mrr = mrrSum / EVAL_SET.length;
+    const elapsed = (performance.now() - t0).toFixed(1);
     els.scorecard.innerHTML = `
       <span>Mode: <strong>${els.useDense.checked ? "Hybrid RRF (BM25 + Dense)" : "BM25 Sparse"}</strong></span>
-      <span>Recall@3: <strong>${recall3.toFixed(0)}%</strong></span>
-      <span>MRR: <strong>${mrr.toFixed(3)}</strong></span>
+      ${evalHtml}
       <span>Chunks: <strong>${chunks.length}</strong></span>
+      <span>Latency: <strong>${elapsed} ms</strong></span>
     `;
   } catch (err) {
     els.resultsView.innerHTML = `<div class="result-card">Search error: ${escapeHtml(err.message || err)}</div>`;
@@ -145,5 +199,18 @@ els.query.addEventListener("keydown", (e) => {
   if (e.key === "Enter") runSearch();
 });
 els.runBtn.addEventListener("click", runSearch);
+els.corpusInput.addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  if (file) await loadCorpusFile(file);
+});
+
+window.addEventListener("dragover", (e) => { e.preventDefault(); document.body.classList.add("dragover"); });
+window.addEventListener("dragleave", () => document.body.classList.remove("dragover"));
+window.addEventListener("drop", async (e) => {
+  e.preventDefault();
+  document.body.classList.remove("dragover");
+  const file = e.dataTransfer?.files?.[0];
+  if (file) await loadCorpusFile(file);
+});
 
 rebuildIndex();

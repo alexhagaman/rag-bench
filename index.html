@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>rag-bench</title>
   <link rel="stylesheet" href="./src/style.css" />
+  <link rel="icon" href="data:," />
 </head>
 <body>
   <header>
@@ -13,6 +14,8 @@
       <p class="subtitle">Client-side chunking, hybrid BM25 + WebGPU retrieval &amp; Recall@K debugger</p>
     </div>
     <div class="controls">
+      <label class="ctrl btn" for="corpus-input">Load Corpus</label>
+      <input id="corpus-input" type="file" accept=".txt,.md,.json" hidden />
       <select id="strategy" aria-label="Chunking strategy">
         <option value="recursive">Recursive</option>
         <option value="sentence">Sentence</option>

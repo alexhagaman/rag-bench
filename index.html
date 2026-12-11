@@ -3,11 +3,52 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Loading…</title>
+  <title>rag-bench</title>
   <link rel="stylesheet" href="./src/style.css" />
 </head>
 <body>
-  <main id="app"></main>
+  <header>
+    <div>
+      <h1>rag-bench</h1>
+      <p class="subtitle">Client-side chunking, hybrid BM25 + WebGPU retrieval &amp; Recall@K debugger</p>
+    </div>
+    <div class="controls">
+      <select id="strategy" aria-label="Chunking strategy">
+        <option value="recursive">Recursive</option>
+        <option value="sentence">Sentence</option>
+        <option value="fixed">Fixed-size</option>
+      </select>
+      <label class="ctrl">Size <input id="chunk-size" type="number" value="220" min="60" max="1000" step="20" /></label>
+      <label class="ctrl">Overlap <input id="overlap" type="number" value="40" min="0" max="300" step="10" /></label>
+      <label class="ctrl">
+        <input id="use-dense" type="checkbox" />
+        WebGPU Dense
+      </label>
+    </div>
+  </header>
+
+  <section id="scorecard" class="scorecard"></section>
+
+  <section class="query-bar">
+    <input id="query-input" type="text" value="How does MLflow handle prompt and model versioning?" aria-label="Search query" />
+    <label class="ctrl">
+      RRF α (BM25 ↔ Dense): <span id="alpha-val">0.5</span>
+      <input id="alpha" type="range" min="0" max="1" step="0.1" value="0.5" />
+    </label>
+    <button id="run-btn" type="button">Search</button>
+  </section>
+
+  <section class="grid">
+    <div class="panel">
+      <div class="panel-title">Chunks &amp; Overlap Preview (<span id="chunk-count">0</span>)</div>
+      <div id="chunks-view" class="panel-body"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-title">Top-K Hybrid Retrieval Results</div>
+      <div id="results-view" class="panel-body"></div>
+    </div>
+  </section>
+
   <script type="module" src="./src/main.js"></script>
 </body>
 </html>

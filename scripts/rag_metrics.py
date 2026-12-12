@@ -3,15 +3,35 @@ import math
 from collections import defaultdict
 from collections.abc import Sequence
 
-
 STOP_WORDS = {
-    "a", "an", "and", "are", "as", "at", "be", "by", "for", "from",
-    "how", "in", "is", "it", "of", "on", "or", "that", "the", "to", "with",
+    "a",
+    "an",
+    "and",
+    "are",
+    "as",
+    "at",
+    "be",
+    "by",
+    "for",
+    "from",
+    "how",
+    "in",
+    "is",
+    "it",
+    "of",
+    "on",
+    "or",
+    "that",
+    "the",
+    "to",
+    "with",
 }
+
 
 def tokenize(text: str) -> list[str]:
     cleaned = re.sub(r"[^a-z0-9\s]", " ", text.lower())
     return [t for t in cleaned.split() if t and t not in STOP_WORDS]
+
 
 def chunk_text(text: str, size: int = 220, overlap: int = 40) -> list[str]:
     """Split text into sentence-aware chunks with character overlap."""
@@ -32,6 +52,7 @@ def chunk_text(text: str, size: int = 220, overlap: int = 40) -> list[str]:
     if buf:
         chunks.append(buf)
     return chunks
+
 
 def bm25_search(
     query: str,
@@ -64,10 +85,13 @@ def bm25_search(
                 continue
             idf = math.log(1.0 + (n_docs - n + 0.5) / (n + 0.5))
             freq = tf.get(term, 0)
-            score += idf * ((freq * (k1 + 1.0)) / (freq + k1 * (1.0 - b + b * (dl / avgdl))))
+            score += idf * (
+                (freq * (k1 + 1.0)) / (freq + k1 * (1.0 - b + b * (dl / avgdl)))
+            )
         scored.append((idx, score))
 
     return sorted(scored, key=lambda item: item[1], reverse=True)
+
 
 def reciprocal_rank_fusion(
     ranked_lists: Sequence[Sequence[str]],
@@ -84,8 +108,10 @@ def reciprocal_rank_fusion(
 
     return sorted(scores.items(), key=lambda item: item[1], reverse=True)
 
+
 def recall_at_k(ranked_doc_ids: Sequence[str], relevant_id: str, k: int = 3) -> float:
     return 1.0 if relevant_id in ranked_doc_ids[:k] else 0.0
+
 
 def mean_reciprocal_rank(runs: Sequence[tuple[Sequence[str], str]]) -> float:
     if not runs:

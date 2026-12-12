@@ -18,8 +18,11 @@ def package_directory(input_dir: Path) -> list[dict[str, str]]:
             )
     return docs
 
+
 def main(argv: Sequence[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Package .md/.txt files to corpus.json")
+    parser = argparse.ArgumentParser(
+        description="Package .md/.txt files to corpus.json"
+    )
     parser.add_argument("input_dir", type=Path, help="Directory of text/markdown files")
     parser.add_argument("-o", "--output", type=Path, default=Path("corpus.json"))
     args = parser.parse_args(argv)

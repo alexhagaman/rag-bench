@@ -145,37 +145,39 @@ function renderChips() {
 
 function renderSweepSvg() {
   if (isCustomCorpus) {
-    els.sweepView.innerHTML = `<p class="muted">Chunk-size Recall@3 sweep runs against the built-in 8-doc eval set.</p>`;
+    els.sweepView.innerHTML = `<p class="muted">Chunk-size sweep runs against the built-in 8-doc eval set.</p>`;
     return;
   }
-  const sizes = [120, 220, 360, 500];
+  const sizes = [90, 150, 220, 360];
   const currentSize = Number(els.chunkSize.value);
   const results = sizes.map((sz) => {
-    const c = chunkCorpus(activeCorpus, { strategy: els.strategy.value, size: sz, overlap: Number(els.overlap.value) });
+    const ov = Math.min(Number(els.overlap.value), Math.max(0, sz - 20));
+    const c = chunkCorpus(activeCorpus, { strategy: els.strategy.value, size: sz, overlap: ov });
     const search = buildBM25Index(c);
-    let hits = 0;
+    let mrrSum = 0;
     for (const item of EVAL_SET) {
       const rank = search(item.query).findIndex((r) => r.chunk.doc_id === item.relevant);
-      if (rank !== -1 && rank < 3) hits += 1;
+      if (rank !== -1) mrrSum += 1 / (rank + 1);
     }
-    return { size: sz, recall: (hits / EVAL_SET.length) * 100, count: c.length };
+    return { size: sz, mrr: mrrSum / EVAL_SET.length, count: c.length };
   });
 
-  const w = 380, h = 155, pad = 26;
+  const w = 380, h = 155, pad = 28;
   const barW = (w - 2 * pad) / results.length;
   const bars = results.map((r, i) => {
-    const bh = (r.recall / 100) * (h - 2 * pad);
+    const bh = r.mrr * (h - 2 * pad);
     const x = pad + i * barW + 12;
     const y = h - pad - bh;
-    const fill = Math.abs(r.size - currentSize) < 40 ? "#7FFFD4" : "#6495ED";
+    const fill = Math.abs(r.size - currentSize) < 35 ? "#7FFFD4" : "#6495ED";
+    const cx = (x + (barW - 24) / 2).toFixed(1);
     return `
       <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${(barW - 24).toFixed(1)}" height="${Math.max(bh, 2).toFixed(1)}" rx="3" fill="${fill}" />
-      <text x="${(x + (barW - 24) / 2).toFixed(1)}" y="${Math.max(y - 5, 12).toFixed(1)}" text-anchor="middle" fill="#FFFFFF" font-size="10">${r.recall.toFixed(0)}%</text>
-      <text x="${(x + (barW - 24) / 2).toFixed(1)}" y="${h - 8}" text-anchor="middle" fill="#C4C7C5" font-size="10">${r.size}ch</text>
+      <text x="${cx}" y="${Math.max(y - 5, 12).toFixed(1)}" text-anchor="middle" fill="#FFFFFF" font-size="10">${r.mrr.toFixed(2)}</text>
+      <text x="${cx}" y="${h - 10}" text-anchor="middle" fill="#C4C7C5" font-size="10">${r.size}ch (${r.count})</text>
     `;
   }).join("");
 
-  els.sweepView.innerHTML = `<svg viewBox="0 0 ${w} ${h}" aria-label="Chunk size recall sweep">${bars}</svg>`;
+  els.sweepView.innerHTML = `<svg viewBox="0 0 ${w} ${h}" aria-label="Chunk size MRR sweep">${bars}</svg>`;
 }
 
 function renderCorpusMap(queryText = "") {

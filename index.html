@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <title>rag-bench</title>
   <link rel="stylesheet" href="./src/style.css" />
-  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
 </head>
 <body>
   <header>
     <div>
       <h1>rag-bench</h1>
-      <p class="subtitle">Client-side chunking, hybrid BM25 + WebGPU retrieval &amp; Recall@K debugger</p>
+      <p class="subtitle">Chunking, BM25 vs. Hybrid RRF diff &amp; Recall@K benchmark sandbox</p>
     </div>
     <div class="controls">
       <label class="ctrl btn" for="corpus-input">Load Corpus</label>
@@ -32,23 +32,48 @@
 
   <section id="scorecard" class="scorecard"></section>
 
-  <section class="query-bar">
-    <input id="query-input" type="text" value="How does MLflow handle prompt and model versioning?" aria-label="Search query" />
-    <label class="ctrl">
-      RRF α (BM25 ↔ Dense): <span id="alpha-val">0.5</span>
-      <input id="alpha" type="range" min="0" max="1" step="0.1" value="0.5" />
-    </label>
-    <button id="run-btn" type="button">Search</button>
+  <section class="query-panel">
+    <div class="query-bar">
+      <input id="query-input" type="text" aria-label="Benchmark query" />
+      <label class="ctrl">
+        RRF α (BM25 ↔ Dense): <strong id="alpha-val">0.5</strong>
+        <input id="alpha" type="range" min="0" max="1" step="0.1" value="0.5" />
+      </label>
+      <button id="run-btn" type="button">Run</button>
+    </div>
+    <div id="query-chips" class="chips" aria-label="Sample benchmark queries"></div>
   </section>
 
-  <section class="grid">
+  <details class="drawer">
+    <summary>Edit or paste custom corpus (Markdown / plain text)</summary>
+    <div class="drawer-body">
+      <textarea id="corpus-editor" rows="5" placeholder="Paste Markdown sections separated by # headings..."></textarea>
+      <div class="drawer-actions">
+        <button id="apply-corpus-btn" type="button">Apply Corpus</button>
+        <button id="reset-corpus-btn" type="button" class="btn-ghost">Reset Default (8 docs)</button>
+      </div>
+    </div>
+  </details>
+
+  <section class="top-grid">
     <div class="panel">
-      <div class="panel-title">Chunks &amp; Overlap Preview (<span id="chunk-count">0</span>)</div>
-      <div id="chunks-view" class="panel-body"></div>
+      <div class="panel-title">Chunk-Size Sweep (BM25 Recall@3)</div>
+      <div id="sweep-view" class="panel-body"></div>
     </div>
     <div class="panel">
-      <div class="panel-title">Top-K Hybrid Retrieval Results</div>
-      <div id="results-view" class="panel-body"></div>
+      <div class="panel-title">Chunks &amp; Overlap Preview (<span id="chunk-count">0</span>)</div>
+      <div id="chunks-view" class="panel-body scroll-box"></div>
+    </div>
+  </section>
+
+  <section id="results-grid" class="results-grid">
+    <div class="panel">
+      <div class="panel-title">BM25 Sparse Ranking</div>
+      <div id="bm25-view" class="panel-body"></div>
+    </div>
+    <div class="panel" id="hybrid-panel">
+      <div class="panel-title">Hybrid RRF Ranking <span id="dense-status" class="status-pill">off</span></div>
+      <div id="hybrid-view" class="panel-body"></div>
     </div>
   </section>
 

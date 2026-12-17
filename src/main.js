@@ -18,28 +18,63 @@ const SAMPLE_CORPUS = [
     title: "Variance Reduction in Online Experiments",
     text: "CUPED uses pre-experiment user covariates to subtract predictable variance from post-exposure metrics. Lower variance shrinks confidence intervals and detects smaller treatment effects in fewer days.",
   },
+  {
+    id: "kv-cache",
+    title: "KV-Cache & Grouped-Query Attention",
+    text: "During autoregressive decoding, storing past key and value tensors avoids recomputing attention over earlier tokens. Grouped-Query Attention shares KV heads across query groups to dramatically reduce GPU memory.",
+  },
+  {
+    id: "ece-calibration",
+    title: "Confidence Calibration & ECE",
+    text: "Expected Calibration Error measures the gap between a classifier's predicted confidence and empirical accuracy across bins. Temperature scaling rescales logits on a validation split to reduce overconfidence without changing rank order.",
+  },
+  {
+    id: "prompt-injection",
+    title: "Prompt Injection & Indirect Context Risks",
+    text: "Untrusted text retrieved inside RAG chunks can contain hidden directives that override system rules. Defenses include delimiter separation, privilege-scoped tools, and deterministic input/output guardrails.",
+  },
+  {
+    id: "trace-waterfall",
+    title: "Agent Tracing & Latency Bottlenecks",
+    text: "Multi-step agents spend most wall-clock time waiting on LLM generation and sequential tool calls. Span waterfalls isolate slow retrieval hops, retry loops, and runaway token growth across runs.",
+  },
+  {
+    id: "quantization",
+    title: "Weight Quantization Tradeoffs",
+    text: "Compressing model weights from FP16 to INT8 or INT4 lowers VRAM footprint and boosts memory-bandwidth-bound decode speed, though aggressive quantization can degrade reasoning on subtle edge cases.",
+  },
 ];
 
 const EVAL_SET = [
-  { query: "How does MLflow handle prompt and model versioning?", relevant: "mlflow-versioning" },
-  { query: "Why combine BM25 and dense vectors with RRF?", relevant: "hybrid-rrf" },
-  { query: "How do you shrink A/B test confidence intervals?", relevant: "cuped-ab" },
+  { label: "Exact: MLflow versioning", query: "How does MLflow handle prompt and model versioning?", relevant: "mlflow-versioning" },
+  { label: "Paraphrase: prevent silent drift", query: "How do teams avoid silent drift and reproduce old LLM prompts?", relevant: "mlflow-versioning" },
+  { label: "Exact: BM25 + RRF", query: "Why combine BM25 and dense vectors with RRF?", relevant: "hybrid-rrf" },
+  { label: "Paraphrase: shrink GPU memory", query: "How can I fit longer context windows into limited GPU RAM?", relevant: "kv-cache" },
+  { label: "Paraphrase: overconfident scores", query: "My model outputs 95% probability when it is often wrong", relevant: "ece-calibration" },
+  { label: "Paraphrase: untrusted docs", query: "Malicious instructions embedded inside retrieved PDFs", relevant: "prompt-injection" },
 ];
 
 const els = {
+  corpusInput: document.getElementById("corpus-input"),
+  corpusEditor: document.getElementById("corpus-editor"),
+  applyCorpusBtn: document.getElementById("apply-corpus-btn"),
+  resetCorpusBtn: document.getElementById("reset-corpus-btn"),
   strategy: document.getElementById("strategy"),
   chunkSize: document.getElementById("chunk-size"),
   overlap: document.getElementById("overlap"),
   useDense: document.getElementById("use-dense"),
   query: document.getElementById("query-input"),
+  chips: document.getElementById("query-chips"),
   alpha: document.getElementById("alpha"),
   alphaVal: document.getElementById("alpha-val"),
   runBtn: document.getElementById("run-btn"),
   scorecard: document.getElementById("scorecard"),
   chunkCount: document.getElementById("chunk-count"),
   chunksView: document.getElementById("chunks-view"),
-  resultsView: document.getElementById("results-view"),
-  corpusInput: document.getElementById("corpus-input"),
+  sweepView: document.getElementById("sweep-view"),
+  bm25View: document.getElementById("bm25-view"),
+  hybridView: document.getElementById("hybrid-view"),
+  denseStatus: document.getElementById("dense-status"),
 };
 
 let activeCorpus = SAMPLE_CORPUS;
@@ -61,10 +96,9 @@ function highlightTerms(text, query) {
   return html;
 }
 
-function parseCorpusFile(text, filename) {
+function parseCorpusText(text, filename = "custom.md") {
   const trimmed = text.trim();
   if (!trimmed) return SAMPLE_CORPUS;
-
   if (filename.endsWith(".json")) {
     const parsed = JSON.parse(trimmed);
     const arr = Array.isArray(parsed) ? parsed : [parsed];
@@ -74,34 +108,75 @@ function parseCorpusFile(text, filename) {
       text: String(d.text ?? JSON.stringify(d)),
     }));
   }
-
   const sections = trimmed.split(/\n(?=#{1,2}\s+)/).filter(Boolean);
   return sections.map((sec, i) => {
-    const firstLine = sec.split("\n")[0].replace(/^#+\s*/, "").trim();
-    return {
-      id: `doc-${i + 1}`,
-      title: firstLine.slice(0, 50) || `Document ${i + 1}`,
-      text: sec.trim(),
-    };
+    const first = sec.split("\n")[0].replace(/^#+\s*/, "").trim();
+    return { id: `doc-${i + 1}`, title: first.slice(0, 50) || `Document ${i + 1}`, text: sec.trim() };
   });
-}
-
-async function loadCorpusFile(file) {
-  activeCorpus = parseCorpusFile(await file.text(), file.name);
-  isCustomCorpus = true;
-  await rebuildIndex();
 }
 
 function rrfFuse(bm25Ranked, denseRanked, alpha, k = 60) {
   const scores = new Map();
   bm25Ranked.forEach((r, idx) => scores.set(r.chunk.id, (1 - alpha) * (1 / (k + idx + 1))));
-  denseRanked?.forEach((r, idx) => {
-    const prev = scores.get(r.chunk.id) ?? 0;
-    scores.set(r.chunk.id, prev + alpha * (1 / (k + idx + 1)));
+  denseRanked.forEach((r, idx) => {
+    scores.set(r.chunk.id, (scores.get(r.chunk.id) ?? 0) + alpha * (1 / (k + idx + 1)));
   });
   return chunks
     .map((c) => ({ chunk: c, score: scores.get(c.id) ?? 0 }))
     .sort((a, b) => b.score - a.score);
+}
+
+function renderChips() {
+  els.chips.innerHTML = EVAL_SET.map(
+    (item, idx) => `<button type="button" class="chip${els.query.value === item.query ? " active" : ""}" data-idx="${idx}">${escapeHtml(item.label)}</button>`
+  ).join("");
+  els.chips.querySelectorAll(".chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      els.query.value = EVAL_SET[Number(btn.dataset.idx)].query;
+      renderChips();
+      runSearch();
+    });
+  });
+}
+
+function renderSweepSvg() {
+  if (isCustomCorpus) {
+    els.sweepView.innerHTML = `<p class="muted">Chunk-size Recall@3 sweep runs against the built-in 8-doc eval set.</p>`;
+    return;
+  }
+  const sizes = [120, 220, 360, 500];
+  const currentSize = Number(els.chunkSize.value);
+  const results = sizes.map((sz) => {
+    const c = chunkCorpus(activeCorpus, { strategy: els.strategy.value, size: sz, overlap: Number(els.overlap.value) });
+    const search = buildBM25Index(c);
+    let hits = 0;
+    for (const item of EVAL_SET) {
+      const rank = search(item.query).findIndex((r) => r.chunk.doc_id === item.relevant);
+      if (rank !== -1 && rank < 3) hits += 1;
+    }
+    return { size: sz, recall: (hits / EVAL_SET.length) * 100, count: c.length };
+  });
+
+  const w = 380, h = 155, pad = 26;
+  const barW = (w - 2 * pad) / results.length;
+  const bars = results.map((r, i) => {
+    const bh = (r.recall / 100) * (h - 2 * pad);
+    const x = pad + i * barW + 12;
+    const y = h - pad - bh;
+    const fill = Math.abs(r.size - currentSize) < 40 ? "#7FFFD4" : "#6495ED";
+    return `
+      <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${(barW - 24).toFixed(1)}" height="${Math.max(bh, 2).toFixed(1)}" rx="3" fill="${fill}" />
+      <text x="${(x + (barW - 24) / 2).toFixed(1)}" y="${Math.max(y - 5, 12).toFixed(1)}" text-anchor="middle" fill="#FFFFFF" font-size="10">${r.recall.toFixed(0)}%</text>
+      <text x="${(x + (barW - 24) / 2).toFixed(1)}" y="${h - 8}" text-anchor="middle" fill="#C4C7C5" font-size="10">${r.size}ch</text>
+    `;
+  }).join("");
+
+  els.sweepView.innerHTML = `<svg viewBox="0 0 ${w} ${h}" aria-label="Chunk size recall sweep">${bars}</svg>`;
+}
+
+function setDenseStatus(label, cls = "") {
+  els.denseStatus.textContent = label;
+  els.denseStatus.className = `status-pill ${cls}`.trim();
 }
 
 async function rebuildIndex() {
@@ -125,84 +200,116 @@ async function rebuildIndex() {
     `;
   }).join("");
 
+  renderSweepSvg();
   await runSearch();
-}
-
-async function rankQuery(queryText) {
-  if (!bm25Search) return [];
-  const bm25 = bm25Search(queryText);
-  if (!els.useDense.checked) return bm25;
-
-  if (!chunkEmbeddings) chunkEmbeddings = await embedTexts(chunks.map((c) => c.text));
-  const [qVec] = await embedTexts([queryText]);
-  const dense = chunks
-    .map((chunk, i) => ({ chunk, score: cosineSim(qVec, chunkEmbeddings[i]) }))
-    .sort((a, b) => b.score - a.score);
-
-  return rrfFuse(bm25, dense, Number(els.alpha.value));
 }
 
 async function runSearch() {
   const t0 = performance.now();
-  els.alphaVal.textContent = els.alpha.value;
+  const queryText = els.query.value.trim();
+  const alpha = Number(els.alpha.value);
+  els.alphaVal.textContent = alpha.toFixed(1);
   els.runBtn.disabled = true;
-  els.runBtn.textContent = "Searching…";
 
   try {
-    const queryText = els.query.value.trim();
-    const ranked = await rankQuery(queryText);
-    const nonZero = els.useDense.checked ? ranked : ranked.filter((r) => r.score > 0);
+    const bm25All = bm25Search ? bm25Search(queryText) : [];
+    const bm25Rank = new Map(bm25All.map((r, i) => [r.chunk.id, i + 1]));
+    const bm25Hits = bm25All.filter((r) => r.score > 0);
 
-    els.resultsView.innerHTML = nonZero.length === 0
-      ? `<div class="result-card">No BM25 keyword matches for "<strong>${escapeHtml(queryText)}</strong>". Try terms like <code>mlflow</code>, <code>bm25</code>, <code>cuped</code>, or enable <strong>WebGPU Dense</strong>.</div>`
-      : nonZero.slice(0, 5).map((r, i) => `
-          <div class="result-card">
-            <div class="meta"><span>#${i + 1} · ${escapeHtml(r.chunk.id)}</span><span>score: ${r.score.toFixed(4)}</span></div>
+    els.bm25View.innerHTML = bm25Hits.length === 0
+      ? `<p class="muted">No exact BM25 keyword matches. Toggle <strong>WebGPU Dense</strong> to test semantic retrieval.</p>`
+      : bm25Hits.slice(0, 4).map((r, i) => `
+          <div class="result-card bm25">
+            <div class="meta"><span>#${i + 1} · ${escapeHtml(r.chunk.id)}</span><span>bm25: ${r.score.toFixed(2)}</span></div>
             <div>${highlightTerms(r.chunk.text, queryText)}</div>
           </div>
         `).join("");
 
     let evalHtml = `<span>Corpus: <strong>Custom (${activeCorpus.length} docs)</strong></span>`;
+
+    if (els.useDense.checked) {
+      if (!chunkEmbeddings) {
+        setDenseStatus("loading model…", "loading");
+        chunkEmbeddings = await embedTexts(chunks.map((c) => c.text));
+      }
+      setDenseStatus("ready", "ready");
+      const [qVec] = await embedTexts([queryText]);
+      const dense = chunks
+        .map((chunk, i) => ({ chunk, score: cosineSim(qVec, chunkEmbeddings[i]) }))
+        .sort((a, b) => b.score - a.score);
+      const denseRank = new Map(dense.map((r, i) => [r.chunk.id, i + 1]));
+      const fused = rrfFuse(bm25All, dense, alpha);
+
+      els.hybridView.innerHTML = fused.slice(0, 4).map((r, i) => {
+        const bRank = bm25Rank.get(r.chunk.id);
+        const dRank = denseRank.get(r.chunk.id);
+        const diff = bRank - (i + 1);
+        const badge = diff > 0
+          ? `<span class="shift-up">+${diff}</span>`
+          : diff < 0 ? `<span class="shift-down">${diff}</span>` : `<span>=</span>`;
+        return `
+          <div class="result-card hybrid">
+            <div class="meta"><span>#${i + 1} ${badge} · ${escapeHtml(r.chunk.id)}</span><span>B#${bRank} → D#${dRank}</span></div>
+            <div>${highlightTerms(r.chunk.text, queryText)}</div>
+          </div>
+        `;
+      }).join("");
+    } else {
+      setDenseStatus("off");
+      els.hybridView.innerHTML = `<p class="muted">Enable <strong>WebGPU Dense</strong> to download the 23MB MiniLM embedder and compare BM25 vs. Hybrid RRF side by side.</p>`;
+    }
+
     if (!isCustomCorpus) {
-      let hitsAt3 = 0;
+      let hits3 = 0;
       let mrrSum = 0;
       for (const item of EVAL_SET) {
-        const res = await rankQuery(item.query);
-        const rank = res.findIndex((r) => r.chunk.doc_id === item.relevant);
-        if (rank !== -1 && rank < 3) hitsAt3 += 1;
+        const rank = bm25Search(item.query).findIndex((r) => r.chunk.doc_id === item.relevant);
+        if (rank !== -1 && rank < 3) hits3 += 1;
         if (rank !== -1) mrrSum += 1 / (rank + 1);
       }
-      const recall3 = (hitsAt3 / EVAL_SET.length) * 100;
-      const mrr = mrrSum / EVAL_SET.length;
-      evalHtml = `<span>Recall@3: <strong>${recall3.toFixed(0)}%</strong></span><span>MRR: <strong>${mrr.toFixed(3)}</strong></span>`;
+      evalHtml = `<span>BM25 Recall@3: <strong>${((hits3 / EVAL_SET.length) * 100).toFixed(0)}%</strong></span><span>BM25 MRR: <strong>${(mrrSum / EVAL_SET.length).toFixed(3)}</strong></span>`;
     }
 
     const elapsed = (performance.now() - t0).toFixed(1);
     els.scorecard.innerHTML = `
-      <span>Mode: <strong>${els.useDense.checked ? "Hybrid RRF (BM25 + Dense)" : "BM25 Sparse"}</strong></span>
+      <span>Mode: <strong>${els.useDense.checked ? "BM25 vs. Hybrid RRF" : "BM25 Sparse"}</strong></span>
       ${evalHtml}
       <span>Chunks: <strong>${chunks.length}</strong></span>
       <span>Latency: <strong>${elapsed} ms</strong></span>
     `;
   } catch (err) {
-    els.resultsView.innerHTML = `<div class="result-card">Search error: ${escapeHtml(err.message || err)}</div>`;
+    setDenseStatus("error");
+    els.hybridView.innerHTML = `<p class="muted">Search error: ${escapeHtml(err.message || err)}</p>`;
   } finally {
     els.runBtn.disabled = false;
-    els.runBtn.textContent = "Search";
   }
 }
+
+els.applyCorpusBtn.addEventListener("click", async () => {
+  if (!els.corpusEditor.value.trim()) return;
+  activeCorpus = parseCorpusText(els.corpusEditor.value, "paste.md");
+  isCustomCorpus = true;
+  await rebuildIndex();
+});
+els.resetCorpusBtn.addEventListener("click", async () => {
+  activeCorpus = SAMPLE_CORPUS;
+  isCustomCorpus = false;
+  els.corpusEditor.value = "";
+  await rebuildIndex();
+});
+els.corpusInput.addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  activeCorpus = parseCorpusText(await file.text(), file.name);
+  isCustomCorpus = true;
+  await rebuildIndex();
+});
 
 [els.strategy, els.chunkSize, els.overlap].forEach((el) => el.addEventListener("change", rebuildIndex));
 els.useDense.addEventListener("change", runSearch);
 els.alpha.addEventListener("input", runSearch);
-els.query.addEventListener("keydown", (e) => {
-  if (e.key === "Enter") runSearch();
-});
 els.runBtn.addEventListener("click", runSearch);
-els.corpusInput.addEventListener("change", async (e) => {
-  const file = e.target.files?.[0];
-  if (file) await loadCorpusFile(file);
-});
+els.query.addEventListener("keydown", (e) => { if (e.key === "Enter") runSearch(); });
 
 window.addEventListener("dragover", (e) => { e.preventDefault(); document.body.classList.add("dragover"); });
 window.addEventListener("dragleave", () => document.body.classList.remove("dragover"));
@@ -210,7 +317,12 @@ window.addEventListener("drop", async (e) => {
   e.preventDefault();
   document.body.classList.remove("dragover");
   const file = e.dataTransfer?.files?.[0];
-  if (file) await loadCorpusFile(file);
+  if (!file) return;
+  activeCorpus = parseCorpusText(await file.text(), file.name);
+  isCustomCorpus = true;
+  await rebuildIndex();
 });
 
+els.query.value = EVAL_SET[1].query; // starts on paraphrase query to showcase BM25 vs. Dense immediately
+renderChips();
 rebuildIndex();

@@ -83,6 +83,10 @@ let chunks = [];
 let bm25Search = null;
 let chunkEmbeddings = null;
 
+const DOC_COLORS = ["#6495ED", "#00BCD4", "#7FFFD4", "#FF00FF", "#FF6633", "#FFCD33", "#D8FF00", "#4E6AAA"];
+let selectedChunkId = null;
+let lastRanks = new Map(); // chunk.id -> { rank, label }
+
 const escapeHtml = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -174,6 +178,71 @@ function renderSweepSvg() {
   els.sweepView.innerHTML = `<svg viewBox="0 0 ${w} ${h}" aria-label="Chunk size recall sweep">${bars}</svg>`;
 }
 
+function renderCorpusMap(queryText = "") {
+  const byDoc = new Map();
+  for (const c of chunks) {
+    if (!byDoc.has(c.doc_id)) byDoc.set(c.doc_id, { title: c.title, items: [] });
+    byDoc.get(c.doc_id).items.push(c);
+  }
+
+  let docIdx = 0;
+  els.chunksView.innerHTML = Array.from(byDoc.entries()).map(([docId, group]) => {
+    const color = DOC_COLORS[docIdx++ % DOC_COLORS.length];
+    const totalChars = group.items.reduce((s, c) => s + c.text.length, 0) || 1;
+    const selected = group.items.find((c) => c.id === selectedChunkId);
+    const selPos = selected ? group.items.indexOf(selected) + 1 : 0;
+
+    const segsHtml = group.items.map((c, i) => {
+      const flex = Math.max(c.text.length, 30);
+      const ovPct = c.text.length ? Math.min(100, (c.overlapLen / c.text.length) * 100) : 0;
+      const hit = lastRanks.get(c.id);
+      const label = hit ? `#${hit.rank}` : `C${i + 1}`;
+      const cls = `seg${hit ? " hit" : ""}${c.id === selectedChunkId ? " active" : ""}`;
+      return `
+        <button type="button" class="${cls}" style="flex:${flex}" data-chunk="${escapeHtml(c.id)}"
+                title="${escapeHtml(group.title)} — Chunk ${i + 1} of ${group.items.length} (${c.text.length} chars, ${c.overlapLen} overlap)">
+          ${ovPct > 0 ? `<span class="seg-overlap" style="width:${ovPct.toFixed(1)}%"></span>` : ""}
+          <span class="seg-label">${label}</span>
+        </button>
+      `;
+    }).join("");
+
+    const detailHtml = selected
+      ? `
+        <div class="doc-detail">
+          <div>${selected.overlapLen > 0 ? `<span class="overlap">${highlightTerms(selected.text.slice(0, selected.overlapLen), queryText)}</span>` : ""}${highlightTerms(selected.text.slice(selected.overlapLen), queryText)}</div>
+          <div class="doc-detail-foot">Chunk ${selPos} of ${group.items.length} · ${selected.text.length} chars · ${selected.overlapLen}-char overlap</div>
+        </div>
+      `
+      : "";
+
+    return `
+      <div class="doc-row" style="--doc-color:${color}" data-doc="${escapeHtml(docId)}">
+        <div class="doc-head">
+          <span class="doc-title" title="${escapeHtml(group.title)}">${escapeHtml(group.title)}</span>
+          <span class="doc-meta">${group.items.length} chunk${group.items.length === 1 ? "" : "s"} · ${totalChars} ch</span>
+        </div>
+        <div class="doc-strip">${segsHtml}</div>
+        ${detailHtml}
+      </div>
+    `;
+  }).join("");
+
+  els.chunksView.querySelectorAll(".seg").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.chunk;
+      selectedChunkId = selectedChunkId === id ? null : id;
+      renderCorpusMap(els.query.value.trim());
+    });
+  });
+}
+
+function formatChunkTitle(chunk) {
+  const siblings = chunks.filter((c) => c.doc_id === chunk.doc_id);
+  const pos = siblings.findIndex((c) => c.id === chunk.id) + 1;
+  return `${chunk.title} · Chunk ${pos}/${siblings.length}`;
+}
+
 function setDenseStatus(label, cls = "") {
   els.denseStatus.textContent = label;
   els.denseStatus.className = `status-pill ${cls}`.trim();
@@ -189,16 +258,8 @@ async function rebuildIndex() {
   chunkEmbeddings = null;
 
   els.chunkCount.textContent = String(chunks.length);
-  els.chunksView.innerHTML = chunks.map((c) => {
-    const head = escapeHtml(c.text.slice(0, c.overlapLen));
-    const body = escapeHtml(c.text.slice(c.overlapLen));
-    return `
-      <div class="chunk-card">
-        <div class="meta"><span>${escapeHtml(c.id)}</span><span>${c.text.length} chars · overlap ${c.overlapLen}</span></div>
-        <div>${head ? `<span class="overlap">${head}</span>` : ""}${body}</div>
-      </div>
-    `;
-  }).join("");
+  selectedChunkId = null;
+  renderCorpusMap(els.query.value.trim());
 
   renderSweepSvg();
   await runSearch();
@@ -220,12 +281,13 @@ async function runSearch() {
       ? `<p class="muted">No exact BM25 keyword matches. Toggle <strong>WebGPU Dense</strong> to test semantic retrieval.</p>`
       : bm25Hits.slice(0, 4).map((r, i) => `
           <div class="result-card bm25">
-            <div class="meta"><span>#${i + 1} · ${escapeHtml(r.chunk.id)}</span><span>bm25: ${r.score.toFixed(2)}</span></div>
+            <div class="meta"><span>#${i + 1} · ${escapeHtml(formatChunkTitle(r.chunk))}</span><span>bm25: ${r.score.toFixed(2)}</span></div>
             <div>${highlightTerms(r.chunk.text, queryText)}</div>
           </div>
         `).join("");
 
     let evalHtml = `<span>Corpus: <strong>Custom (${activeCorpus.length} docs)</strong></span>`;
+    let fused = null;
 
     if (els.useDense.checked) {
       if (!chunkEmbeddings) {
@@ -238,7 +300,7 @@ async function runSearch() {
         .map((chunk, i) => ({ chunk, score: cosineSim(qVec, chunkEmbeddings[i]) }))
         .sort((a, b) => b.score - a.score);
       const denseRank = new Map(dense.map((r, i) => [r.chunk.id, i + 1]));
-      const fused = rrfFuse(bm25All, dense, alpha);
+      fused = rrfFuse(bm25All, dense, alpha);
 
       els.hybridView.innerHTML = fused.slice(0, 4).map((r, i) => {
         const bRank = bm25Rank.get(r.chunk.id);
@@ -249,7 +311,7 @@ async function runSearch() {
           : diff < 0 ? `<span class="shift-down">${diff}</span>` : `<span>=</span>`;
         return `
           <div class="result-card hybrid">
-            <div class="meta"><span>#${i + 1} ${badge} · ${escapeHtml(r.chunk.id)}</span><span>B#${bRank} → D#${dRank}</span></div>
+            <div class="meta"><span>#${i + 1} ${badge} · ${escapeHtml(formatChunkTitle(r.chunk))}</span><span>B#${bRank} → D#${dRank}</span></div>
             <div>${highlightTerms(r.chunk.text, queryText)}</div>
           </div>
         `;
@@ -258,6 +320,11 @@ async function runSearch() {
       setDenseStatus("off");
       els.hybridView.innerHTML = `<p class="muted">Enable <strong>WebGPU Dense</strong> to download the 23MB MiniLM embedder and compare BM25 vs. Hybrid RRF side by side.</p>`;
     }
+
+    lastRanks = new Map();
+    const activeList = els.useDense.checked && fused ? fused : bm25Hits;
+    activeList.slice(0, 4).forEach((r, i) => lastRanks.set(r.chunk.id, { rank: i + 1 }));
+    renderCorpusMap(queryText);
 
     if (!isCustomCorpus) {
       let hits3 = 0;
